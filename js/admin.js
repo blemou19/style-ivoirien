@@ -405,6 +405,32 @@ async function chargerCommandesAdmin() {
 // ===================== SUPPRESSION (commandes, rendez-vous) =====================
 // Supprime une ligne après confirmation. Si la base refuse sans erreur (aucune ligne supprimée),
 // c'est qu'il manque l'autorisation de suppression dans Supabase.
+// Déplacer un rendez-vous : nouvelle date et heure
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.lien-modifier-date');
+  if (!btn) return;
+  const r = rdvCache.find(x => x.id === btn.dataset.id);
+  if (!r) return;
+  const dateActuelle = r.date_souhaitee ? r.date_souhaitee.split('-').reverse().join('/') : '';
+  const saisieDate = prompt('Nouvelle date (jour/mois/année, ex : 12/12/2026) :', dateActuelle);
+  if (saisieDate === null) return;
+  const m = saisieDate.trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+  if (!m) { alert('Date non reconnue. Écrivez-la comme ceci : 12/12/2026'); return; }
+  const annee = m[3].length === 2 ? '20' + m[3] : m[3];
+  const iso = `${annee}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const verif = new Date(iso + 'T00:00:00');
+  if (isNaN(verif) || verif.getDate() !== Number(m[1])) { alert("Cette date n'existe pas."); return; }
+  const saisieHeure = prompt('Nouvelle heure (ex : 15:30) :', r.heure_souhaitee || '14:00');
+  if (saisieHeure === null) return;
+  const h = saisieHeure.trim().toLowerCase().replace(/\s/g, '').replace(/h$/, '').replace('h', ':').match(/^(\d{1,2})(?:[:.](\d{2}))?$/);
+  if (!h || Number(h[1]) > 23 || Number(h[2] || 0) > 59) { alert('Heure non reconnue. Écrivez-la comme ceci : 15:30'); return; }
+  const heure = `${h[1].padStart(2, '0')}:${h[2] || '00'}`;
+  const { data, error } = await supabaseClient.from('rendez_vous').update({ date_souhaitee: iso, heure_souhaitee: heure }).eq('id', r.id).select('id');
+  if (error) { alert('Erreur : ' + error.message); return; }
+  if (!data || data.length === 0) { alert("La modification a été refusée par la base (autorisation manquante dans Supabase)."); return; }
+  chargerRendezVousAdmin();
+});
+
 // Corriger le numéro WhatsApp d'une cliente (commande ou rendez-vous)
 document.addEventListener('click', async (e) => {
   const btn = e.target.closest('.lien-modifier-tel');
@@ -444,7 +470,7 @@ const ATELIER = {
 
 // Adresse + itinéraire (sauf rendez-vous en ligne) + numéro, pour les messages aux clientes
 function blocLieu(r) {
-  return (r.mode === 'En ligne' ? '' : `\n\n📍 Adresse : ${ATELIER.adresse}\nItinéraire : ${ATELIER.maps}`)
+  return ((r.mode || '').startsWith('En ligne') ? '' : `\n\n📍 Adresse : ${ATELIER.adresse}\nItinéraire : ${ATELIER.maps}`)
     + `\n📞 Pour nous joindre : ${ATELIER.telephone}`;
 }
 
@@ -460,7 +486,8 @@ async function chargerRendezVousAdmin() {
 
   tbody.innerHTML = data.map(r => `
     <tr>
-      <td>${r.date_souhaitee ? new Date(r.date_souhaitee).toLocaleDateString('fr-FR') + ' ' + esc(r.heure_souhaitee || '') : 'Sans rendez-vous'}</td>
+      <td>${r.date_souhaitee ? new Date(r.date_souhaitee).toLocaleDateString('fr-FR') + ' ' + esc(r.heure_souhaitee || '') : 'Sans rendez-vous'}
+        <br><button class="lien-modifier-date" data-id="${esc(r.id)}">Modifier la date</button></td>
       <td>${esc(r.client_nom)}<br><span style="color:#665b51;">${esc(r.client_telephone)}</span>
         <br><button class="lien-modifier-tel" data-table="rendez_vous" data-id="${esc(r.id)}">Modifier le numéro</button></td>
       <td>${esc(r.type_vetement)}${r.modele_ref ? `<br><span style="color:#665b51; font-size:11px;">Catalogue : ${esc(r.modele_ref)}</span>` : ''}${r.photo_modele_url ? `<br><a href="${urlSure(r.photo_modele_url)}" target="_blank" style="color:var(--terracotta-dark); font-size:11px;">Voir photo jointe</a>` : ''}</td>
@@ -470,6 +497,7 @@ async function chargerRendezVousAdmin() {
         <select data-id="${esc(r.id)}" class="select-statut-rdv">
           <option ${r.statut==='Nouvelle demande'?'selected':''}>Nouvelle demande</option>
           <option ${r.statut==='Confirmé'?'selected':''}>Confirmé</option>
+          <option ${r.statut==='Pris en charge'?'selected':''}>Pris en charge</option>
           <option ${r.statut==='Terminé'?'selected':''}>Terminé</option>
           <option ${r.statut==='Annulé'?'selected':''}>Annulé</option>
         </select>
@@ -484,7 +512,14 @@ async function chargerRendezVousAdmin() {
 
   document.querySelectorAll('.select-statut-rdv').forEach(sel => {
     sel.addEventListener('change', async () => {
-      await supabaseClient.from('rendez_vous').update({ statut: sel.value }).eq('id', sel.dataset.id);
+      const { error } = await supabaseClient.from('rendez_vous').update({ statut: sel.value }).eq('id', sel.dataset.id);
+      if (error) {
+        alert("Le statut n'a pas pu être enregistré : " + error.message);
+        chargerRendezVousAdmin();
+        return;
+      }
+      const r = rdvCache.find(x => x.id === sel.dataset.id);
+      if (r) r.statut = sel.value;
     });
   });
 
@@ -531,6 +566,7 @@ async function chargerRendezVousAdmin() {
 
       const messages = {
         'Nouvelle demande': `Bonjour ${r.client_nom}, nous avons bien reçu votre demande pour "${r.type_vetement}" le ${dateLisible} à ${r.heure_souhaitee}. Nous revenons vers vous rapidement.`,
+        'Pris en charge': `Bonjour ${r.client_nom}, votre commande sur mesure pour "${r.type_vetement}" a bien été prise en charge : la confection est en cours.\nNous revenons vers vous dès qu'elle est prête.\n📞 Pour nous joindre : ${ATELIER.telephone}\n\nMerci pour votre confiance !`,
         'Confirmé': `Bonjour ${r.client_nom}, votre rendez-vous pour "${r.type_vetement}" est confirmé pour le ${dateLisible} à ${r.heure_souhaitee}.${devisTexte}`
           + blocLieu(r) + `\n\nÀ bientôt !`,
         'Terminé': `Bonjour ${r.client_nom}, merci d'être passée pour votre "${r.type_vetement}" ! N'hésitez pas à laisser un avis : ${BASE_URL}avis.html?type=rendez_vous&nom=${encodeURIComponent(r.client_nom)}\n\nÀ bientôt pour une prochaine création !`,
@@ -539,6 +575,7 @@ async function chargerRendezVousAdmin() {
       // commande sur mesure sans rendez-vous (mesures connues) : messages sans date
       const messagesSansRdv = {
         'Nouvelle demande': `Bonjour ${r.client_nom}, nous avons bien reçu votre commande sur mesure pour "${r.type_vetement}". Nous revenons vers vous rapidement.`,
+        'Pris en charge': `Bonjour ${r.client_nom}, votre commande sur mesure pour "${r.type_vetement}" a bien été prise en charge : la confection est en cours.\nNous revenons vers vous dès qu'elle est prête.\n📞 Pour nous joindre : ${ATELIER.telephone}\n\nMerci pour votre confiance !`,
         'Confirmé': `Bonjour ${r.client_nom}, votre commande sur mesure pour "${r.type_vetement}" est confirmée.${devisTexte}\n📞 Pour nous joindre : ${ATELIER.telephone}\n\nÀ bientôt !`,
         'Terminé': `Bonjour ${r.client_nom}, votre "${r.type_vetement}" est prêt, merci pour votre confiance ! N'hésitez pas à laisser un avis : ${BASE_URL}avis.html?type=rendez_vous&nom=${encodeURIComponent(r.client_nom)}`,
         'Annulé': `Bonjour ${r.client_nom}, nous sommes désolés, votre commande sur mesure pour "${r.type_vetement}" a dû être annulée. N'hésitez pas à nous recontacter.`
