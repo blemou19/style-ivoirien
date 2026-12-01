@@ -470,7 +470,7 @@ const ATELIER = {
 
 // Adresse + itinéraire (sauf rendez-vous en ligne) + numéro, pour les messages aux clientes
 function blocLieu(r) {
-  return (r.mode === 'En ligne' ? '' : `\n\n📍 Adresse : ${ATELIER.adresse}\nItinéraire : ${ATELIER.maps}`)
+  return ((r.mode || '').startsWith('En ligne') ? '' : `\n\n📍 Adresse : ${ATELIER.adresse}\nItinéraire : ${ATELIER.maps}`)
     + `\n📞 Pour nous joindre : ${ATELIER.telephone}`;
 }
 
@@ -497,6 +497,7 @@ async function chargerRendezVousAdmin() {
         <select data-id="${esc(r.id)}" class="select-statut-rdv">
           <option ${r.statut==='Nouvelle demande'?'selected':''}>Nouvelle demande</option>
           <option ${r.statut==='Confirmé'?'selected':''}>Confirmé</option>
+          <option ${r.statut==='Pris en charge'?'selected':''}>Pris en charge</option>
           <option ${r.statut==='Terminé'?'selected':''}>Terminé</option>
           <option ${r.statut==='Annulé'?'selected':''}>Annulé</option>
         </select>
@@ -511,7 +512,14 @@ async function chargerRendezVousAdmin() {
 
   document.querySelectorAll('.select-statut-rdv').forEach(sel => {
     sel.addEventListener('change', async () => {
-      await supabaseClient.from('rendez_vous').update({ statut: sel.value }).eq('id', sel.dataset.id);
+      const { error } = await supabaseClient.from('rendez_vous').update({ statut: sel.value }).eq('id', sel.dataset.id);
+      if (error) {
+        alert("Le statut n'a pas pu être enregistré : " + error.message);
+        chargerRendezVousAdmin();
+        return;
+      }
+      const r = rdvCache.find(x => x.id === sel.dataset.id);
+      if (r) r.statut = sel.value;
     });
   });
 
@@ -558,6 +566,7 @@ async function chargerRendezVousAdmin() {
 
       const messages = {
         'Nouvelle demande': `Bonjour ${r.client_nom}, nous avons bien reçu votre demande pour "${r.type_vetement}" le ${dateLisible} à ${r.heure_souhaitee}. Nous revenons vers vous rapidement.`,
+        'Pris en charge': `Bonjour ${r.client_nom}, votre commande sur mesure pour "${r.type_vetement}" a bien été prise en charge : la confection est en cours.\nNous revenons vers vous dès qu'elle est prête.\n📞 Pour nous joindre : ${ATELIER.telephone}\n\nMerci pour votre confiance !`,
         'Confirmé': `Bonjour ${r.client_nom}, votre rendez-vous pour "${r.type_vetement}" est confirmé pour le ${dateLisible} à ${r.heure_souhaitee}.${devisTexte}`
           + blocLieu(r) + `\n\nÀ bientôt !`,
         'Terminé': `Bonjour ${r.client_nom}, merci d'être passée pour votre "${r.type_vetement}" ! N'hésitez pas à laisser un avis : ${BASE_URL}avis.html?type=rendez_vous&nom=${encodeURIComponent(r.client_nom)}\n\nÀ bientôt pour une prochaine création !`,
@@ -566,6 +575,7 @@ async function chargerRendezVousAdmin() {
       // commande sur mesure sans rendez-vous (mesures connues) : messages sans date
       const messagesSansRdv = {
         'Nouvelle demande': `Bonjour ${r.client_nom}, nous avons bien reçu votre commande sur mesure pour "${r.type_vetement}". Nous revenons vers vous rapidement.`,
+        'Pris en charge': `Bonjour ${r.client_nom}, votre commande sur mesure pour "${r.type_vetement}" a bien été prise en charge : la confection est en cours.\nNous revenons vers vous dès qu'elle est prête.\n📞 Pour nous joindre : ${ATELIER.telephone}\n\nMerci pour votre confiance !`,
         'Confirmé': `Bonjour ${r.client_nom}, votre commande sur mesure pour "${r.type_vetement}" est confirmée.${devisTexte}\n📞 Pour nous joindre : ${ATELIER.telephone}\n\nÀ bientôt !`,
         'Terminé': `Bonjour ${r.client_nom}, votre "${r.type_vetement}" est prêt, merci pour votre confiance ! N'hésitez pas à laisser un avis : ${BASE_URL}avis.html?type=rendez_vous&nom=${encodeURIComponent(r.client_nom)}`,
         'Annulé': `Bonjour ${r.client_nom}, nous sommes désolés, votre commande sur mesure pour "${r.type_vetement}" a dû être annulée. N'hésitez pas à nous recontacter.`
